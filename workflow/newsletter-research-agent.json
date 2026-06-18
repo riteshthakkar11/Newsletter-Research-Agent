@@ -1,0 +1,343 @@
+{
+  "name": "AI Product Newsletter Research Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Weekly Trigger (Mon 09:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [-200, 550]
+    },
+    {
+      "parameters": {
+        "url": "https://techcrunch.com/category/artificial-intelligence/feed/",
+        "options": {}
+      },
+      "id": "rss-techcrunch",
+      "name": "RSS: TechCrunch AI",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.1,
+      "position": [40, 150]
+    },
+    {
+      "parameters": {
+        "url": "https://tldr.tech/api/rss/ai",
+        "options": {}
+      },
+      "id": "rss-tldrai",
+      "name": "Newsletter: TLDR AI",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.1,
+      "position": [40, 350]
+    },
+    {
+      "parameters": {
+        "url": "http://export.arxiv.org/rss/cs.AI",
+        "options": {}
+      },
+      "id": "rss-arxiv",
+      "name": "Research: arXiv cs.AI",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.1,
+      "position": [40, 550]
+    },
+    {
+      "parameters": {
+        "url": "https://www.producthunt.com/feed?category=artificial-intelligence",
+        "options": {}
+      },
+      "id": "rss-producthunt",
+      "name": "Launches: Product Hunt AI",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.1,
+      "position": [40, 750]
+    },
+    {
+      "parameters": {
+        "url": "https://openai.com/blog/rss.xml",
+        "options": {}
+      },
+      "id": "rss-openai",
+      "name": "Blog: OpenAI",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.1,
+      "position": [40, 950]
+    },
+    {
+      "parameters": {
+        "numberInputs": 5
+      },
+      "id": "merge-all",
+      "name": "Merge All Sources",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [320, 550]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalize, detect source by URL domain, filter to last 7 days, dedupe, cap per source.\nconst SOURCE_BY_DOMAIN = [\n  { match: 'techcrunch.com', name: 'TechCrunch AI', category: 'RSS feed' },\n  { match: 'tldr.tech', name: 'TLDR AI', category: 'Newsletter' },\n  { match: 'arxiv.org', name: 'arXiv cs.AI', category: 'AI research' },\n  { match: 'producthunt.com', name: 'Product Hunt AI', category: 'Product launch' },\n  { match: 'openai.com', name: 'OpenAI Blog', category: 'Company blog' }\n];\n\nfunction detectSource(link) {\n  const l = (link || '').toLowerCase();\n  for (const s of SOURCE_BY_DOMAIN) {\n    if (l.indexOf(s.match) !== -1) return { name: s.name, category: s.category };\n  }\n  return { name: 'Unknown', category: 'Unknown' };\n}\n\nconst WINDOW_DAYS = 7;\nconst MAX_PER_SOURCE = 3; // max items kept per source\nconst MAX_TOTAL_ITEMS = 8; // HARD CAP on total model calls per run — protects the Gemini free quota\nconst cutoff = Date.now() - WINDOW_DAYS * 24 * 60 * 60 * 1000;\nconst seen = new Set();\nconst items = [];\n\nfor (const item of $input.all()) {\n  const json = item.json || {};\n  const link = json.link || json.id || json.guid || '';\n  if (!link || seen.has(link)) continue;\n\n  const pub = json.isoDate || json.pubDate || json.published || json.updated;\n  const pubMs = pub ? Date.parse(pub) : NaN;\n  if (Number.isFinite(pubMs) && pubMs < cutoff) continue;\n\n  const meta = detectSource(link);\n  seen.add(link);\n  items.push({\n    title: (json.title || '').toString().trim(),\n    link,\n    published_at: pub || null,\n    published_ms: Number.isFinite(pubMs) ? pubMs : 0,\n    source_name: meta.name,\n    source_category: meta.category,\n    raw_summary: (json.contentSnippet || json.content || json.summary || '').toString().slice(0, 4000)\n  });\n}\n\n// newest first, then cap how many we keep per source\nitems.sort((a, b) => b.published_ms - a.published_ms);\nconst counts = {};\nconst out = [];\nfor (const it of items) {\n  if (out.length >= MAX_TOTAL_ITEMS) break;\n  counts[it.source_name] = (counts[it.source_name] || 0) + 1;\n  if (counts[it.source_name] > MAX_PER_SOURCE) continue;\n  delete it.published_ms;\n  out.push({ json: it });\n}\n\nreturn out;"
+      },
+      "id": "normalize-dedupe",
+      "name": "Normalize / Filter / Dedupe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [540, 550]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "split-batches",
+      "name": "Loop Over Items",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [760, 550]
+    },
+    {
+      "parameters": {
+        "amount": 13,
+        "unit": "seconds"
+      },
+      "id": "wait-rate-limit",
+      "name": "Wait (rate limit)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [870, 430]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"system_instruction\": { \"parts\": [{ \"text\": \"You are a research analyst for an AI Product newsletter. From the article below, extract a structured JSON object: { summary: 1-2 sentence plain-English summary, theme: one of [Model release, Product launch, Funding, Research paper, Tooling, Industry trend, Regulation, Opinion], key_data_points: array of concrete facts (numbers, $, model names, dates) -- empty array if none, signal_score: integer 1-5 where 5 = high impact for an AI Product audience. Return ONLY raw JSON, no markdown, no prose. }\" }] },\n  \"contents\": [{\n    \"role\": \"user\",\n    \"parts\": [{ \"text\": {{ JSON.stringify('Title: ' + ($json.title||'') + ' | Source: ' + ($json.source_name||'') + ' (' + ($json.source_category||'') + ') | Published: ' + ($json.published_at||'') + ' | Link: ' + ($json.link||'') + ' | Summary: ' + ($json.raw_summary||'')) }} }]\n  }],\n  \"generationConfig\": { \"maxOutputTokens\": 800, \"responseMimeType\": \"application/json\" }\n}",
+        "options": {}
+      },
+      "id": "extract-insights",
+      "name": "Claude: Extract Insights",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1040, 430],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gemini-api-key",
+          "name": "Gemini API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse Gemini's JSON output and merge back with the source item.\nconst out = [];\nfor (const item of $input.all()) {\n  const c = item.json && item.json.candidates && item.json.candidates[0] && item.json.candidates[0].content;\n  const text = c && c.parts && c.parts[0] && c.parts[0].text ? c.parts[0].text : '{}';\n  let parsed = {};\n  try { parsed = JSON.parse(text); } catch (e) {\n    const m = text.match(/\\{[\\s\\S]*\\}/);\n    if (m) { try { parsed = JSON.parse(m[0]); } catch (_) { parsed = {}; } }\n  }\n  const original = $('Loop Over Items').item.json;\n  out.push({\n    json: {\n      ingested_at: new Date().toISOString(),\n      published_at: original.published_at,\n      source_name: original.source_name,\n      source_category: original.source_category,\n      theme: parsed.theme || 'Unknown',\n      signal_score: typeof parsed.signal_score === 'number' ? parsed.signal_score : null,\n      title: original.title,\n      summary: parsed.summary || '',\n      key_data_points: Array.isArray(parsed.key_data_points) ? parsed.key_data_points.join(' | ') : '',\n      link: original.link\n    }\n  });\n}\nreturn out;"
+      },
+      "id": "parse-claude",
+      "name": "Parse Claude JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1260, 430]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1vmreinLCTpHJ3RGWbIDUNVjJ6kH7lY-jHgGlycO13Nk",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Insights",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "sheets-append-insights",
+      "name": "Sheets: Append Insight",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [1480, 430],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-oauth",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldsToAggregate": {
+          "fieldToAggregate": [
+            { "fieldToAggregate": "title", "renameField": false },
+            { "fieldToAggregate": "link", "renameField": false },
+            { "fieldToAggregate": "source_name", "renameField": false },
+            { "fieldToAggregate": "theme", "renameField": false },
+            { "fieldToAggregate": "summary", "renameField": false },
+            { "fieldToAggregate": "key_data_points", "renameField": false },
+            { "fieldToAggregate": "signal_score", "renameField": false }
+          ]
+        },
+        "options": {}
+      },
+      "id": "aggregate-week",
+      "name": "Aggregate Week's Items",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [1040, 750]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build a single prompt-ready payload from the aggregated week.\nconst row = $input.first().json;\nconst items = (row.title || []).map((t, i) => ({\n  title: t,\n  link: row.link[i],\n  source: row.source_name[i],\n  theme: row.theme[i],\n  summary: row.summary[i],\n  key_data_points: row.key_data_points[i],\n  signal_score: row.signal_score[i]\n})).sort((a, b) => (b.signal_score || 0) - (a.signal_score || 0));\n\nconst weekLabel = (() => {\n  const end = new Date();\n  const start = new Date(end.getTime() - 7 * 24 * 60 * 60 * 1000);\n  const fmt = d => d.toISOString().slice(0, 10);\n  return `${fmt(start)} to ${fmt(end)}`;\n})();\n\nreturn [{ json: { week: weekLabel, count: items.length, items_json: JSON.stringify(items, null, 2) } }];"
+      },
+      "id": "shape-digest-input",
+      "name": "Shape Digest Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1260, 750]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "content-type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"system_instruction\": { \"parts\": [{ \"text\": \"You are the lead researcher for an AI Product weekly newsletter. Given a JSON array of items pulled from the last 7 days across the monitored sources, write a digest in markdown with these sections:\\n\\n# AI Product Weekly — <week label>\\n\\n## Top Themes (3-5)\\nFor each: a bold heading, 2-3 sentence narrative, and inline-linked supporting items in the form [Source — Title](url).\\n\\n## Key Data Points\\nA bulleted list of every concrete number/figure/date that matters (funding amounts, model release dates, pricing, benchmark numbers), each with an inline source link.\\n\\n## Notable Launches & Releases\\nTable: | Item | Org | What's new | Link |\\n\\n## Worth a Click\\nA short bulleted list of 3-6 secondary items.\\n\\nRules: never invent facts; if an item lacks data points, omit it. Always link sources inline. Be concise and product-focused — assume the reader builds AI products.\" }] },\n  \"contents\": [{\n    \"role\": \"user\",\n    \"parts\": [{ \"text\": {{ JSON.stringify('Week: ' + $json.week + ' | Items (' + $json.count + '): ' + $json.items_json) }} }]\n  }],\n  \"generationConfig\": { \"maxOutputTokens\": 3000 }\n}",
+        "options": {}
+      },
+      "id": "generate-digest",
+      "name": "Claude: Generate Weekly Digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1480, 750],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gemini-api-key",
+          "name": "Gemini API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = $input.first().json.candidates[0].content.parts[0].text;\nreturn [{ json: { week_of: new Date().toISOString().slice(0,10), digest_markdown: text } }];"
+      },
+      "id": "extract-digest-text",
+      "name": "Extract Digest Markdown",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1700, 750]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1vmreinLCTpHJ3RGWbIDUNVjJ6kH7lY-jHgGlycO13Nk",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Digests",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "sheets-append-digest",
+      "name": "Sheets: Append Digest",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [1920, 750],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-oauth",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Weekly Trigger (Mon 09:00)": {
+      "main": [[
+        { "node": "RSS: TechCrunch AI", "type": "main", "index": 0 },
+        { "node": "Newsletter: TLDR AI", "type": "main", "index": 0 },
+        { "node": "Research: arXiv cs.AI", "type": "main", "index": 0 },
+        { "node": "Launches: Product Hunt AI", "type": "main", "index": 0 },
+        { "node": "Blog: OpenAI", "type": "main", "index": 0 }
+      ]]
+    },
+    "RSS: TechCrunch AI":        { "main": [[{ "node": "Merge All Sources", "type": "main", "index": 0 }]] },
+    "Newsletter: TLDR AI":       { "main": [[{ "node": "Merge All Sources", "type": "main", "index": 1 }]] },
+    "Research: arXiv cs.AI":     { "main": [[{ "node": "Merge All Sources", "type": "main", "index": 2 }]] },
+    "Launches: Product Hunt AI": { "main": [[{ "node": "Merge All Sources", "type": "main", "index": 3 }]] },
+    "Blog: OpenAI":              { "main": [[{ "node": "Merge All Sources", "type": "main", "index": 4 }]] },
+    "Merge All Sources":           { "main": [[{ "node": "Normalize / Filter / Dedupe", "type": "main", "index": 0 }]] },
+    "Normalize / Filter / Dedupe": { "main": [[{ "node": "Loop Over Items", "type": "main", "index": 0 }]] },
+    "Loop Over Items": {
+      "main": [
+        [{ "node": "Aggregate Week's Items", "type": "main", "index": 0 }],
+        [{ "node": "Wait (rate limit)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Wait (rate limit)":         { "main": [[{ "node": "Claude: Extract Insights", "type": "main", "index": 0 }]] },
+    "Claude: Extract Insights":  { "main": [[{ "node": "Parse Claude JSON", "type": "main", "index": 0 }]] },
+    "Parse Claude JSON":         { "main": [[{ "node": "Sheets: Append Insight", "type": "main", "index": 0 }]] },
+    "Sheets: Append Insight":    { "main": [[{ "node": "Loop Over Items", "type": "main", "index": 0 }]] },
+    "Aggregate Week's Items":    { "main": [[{ "node": "Shape Digest Input", "type": "main", "index": 0 }]] },
+    "Shape Digest Input":        { "main": [[{ "node": "Claude: Generate Weekly Digest", "type": "main", "index": 0 }]] },
+    "Claude: Generate Weekly Digest": { "main": [[{ "node": "Extract Digest Markdown", "type": "main", "index": 0 }]] },
+    "Extract Digest Markdown":   { "main": [[{ "node": "Sheets: Append Digest", "type": "main", "index": 0 }]] }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "staticData": null,
+  "tags": [
+    { "name": "newsletter" },
+    { "name": "research-agent" }
+  ],
+  "triggerCount": 1,
+  "versionId": "1.2.0"
+}
