@@ -12,8 +12,8 @@
 
 | Deliverable | Link |
 |-------------|------|
-| **Digest output** (Google Sheet) | https://docs.google.com/spreadsheets/d/1vmreinLCTpHJ3RGWbIDUNVjJ6kH7lY-jHgGlycO13Nk/edit |
-| **Repository / workflow export** | `<PASTE GITHUB OR DRIVE LINK>` (contains `workflow/newsletter-research-agent.json`) |
+| **Digest output** (Google Sheet) | https://docs.google.com/spreadsheets/d/1VxGBubQoPuDVd0HR0cn8cHrJGotacgESKYEeC0Vruzo/edit |
+| **Repository / workflow export** | https://github.com/riteshthakkar11/Newsletter-Research-Agent (contains `workflow/newsletter-research-agent.json`) |
 | **Builder's Note** | Section 4 of this document |
 
 > The importable n8n workflow is `workflow/newsletter-research-agent.json` — import it into n8n to reproduce the agent end-to-end.
